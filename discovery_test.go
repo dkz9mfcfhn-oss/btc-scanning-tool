@@ -19,14 +19,19 @@ func TestScanSkipsEmptyTargetsAndRechecksKnownMiners(t *testing.T) {
 
 	const known, empty, live, unrelated = "192.168.0.1", "192.168.0.2", "192.168.0.3", "192.168.0.4"
 	a.devices[known] = &Device{IP: known}
+	var mu sync.Mutex
+	calls := map[string]int{}
 	a.discover = func(_ context.Context, ip string) bool {
 		if ip == known {
-			t.Error("a known device must bypass discovery")
+			mu.Lock()
+			defer mu.Unlock()
+			if calls[ip] != 3 {
+				t.Error("check a known device's ports only after collector retries")
+			}
+			return false
 		}
 		return ip != empty
 	}
-	var mu sync.Mutex
-	calls := map[string]int{}
 	a.probe = func(_ context.Context, ip string, _ miner.Credentials) (miner.Reading, error) {
 		mu.Lock()
 		calls[ip]++
@@ -47,6 +52,9 @@ func TestScanSkipsEmptyTargetsAndRechecksKnownMiners(t *testing.T) {
 	}
 	if a.job.Done != 4 || a.job.Found != 1 || a.job.Running {
 		t.Fatalf("unexpected scan progress: %+v", a.job)
+	}
+	if a.devices[known] != nil || a.retired[known].Device == nil {
+		t.Fatal("unreachable known miner was not moved to retired inventory")
 	}
 	if a.devices[empty] != nil || a.devices[unrelated] != nil {
 		t.Fatal("discovery-only targets became devices")

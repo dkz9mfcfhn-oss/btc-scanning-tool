@@ -643,6 +643,7 @@ func refreshNative() {
 	err := a.storageError
 	a.mu.Unlock()
 	desktop.average24.refresh(desktop.lastRefresh, ds, a.db)
+	refreshRetiredMiners()
 	query := value(desktop.search)
 	filter, _, _ := send.Call(desktop.filter, 0x147, 0, 0)
 	filtered := make([]*Device, 0, len(ds))

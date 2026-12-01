@@ -21,6 +21,7 @@ import (
 const interval = 5 * time.Minute
 
 type Config struct {
+	RetiredMinerDays   int             `json:"retiredMinerDays,omitempty"`
 	ElectricityCNY     *float64        `json:"electricityCnyPerKwh,omitempty"`
 	PoolFeePercent     float64         `json:"poolFeePercent,omitempty"`
 	ExceptionFirst     bool            `json:"exceptionFirst"`
@@ -55,8 +56,9 @@ type Device struct {
 	Sparkline    []store.Sample `json:"sparkline,omitempty"`
 }
 type metadata struct {
-	Config  Config    `json:"config"`
-	Devices []*Device `json:"devices"`
+	Config  Config         `json:"config"`
+	Devices []*Device      `json:"devices"`
+	Retired []retiredMiner `json:"retiredMiners,omitempty"`
 }
 type Job struct {
 	Running bool   `json:"running"`
@@ -99,6 +101,7 @@ type App struct {
 	config            Config
 	password          string
 	devices           map[string]*Device
+	retired           map[string]retiredMiner
 	job               Job
 	paused            bool
 	diagnosticRunning bool
@@ -123,7 +126,7 @@ func newAppContext(ctx context.Context, dir string, demo bool) (*App, error) {
 			db.Close()
 		}
 	}()
-	a := &App{password: "admin", dir: dir, demo: demo, db: db, devices: map[string]*Device{}, config: Config{ExceptionFirst: true, Username: "admin", Concurrency: 24, TimeoutSeconds: 4}, nextPoll: time.Now().Add(interval), probe: miner.Probe, discover: minerPortReachable}
+	a := &App{password: "admin", dir: dir, demo: demo, db: db, devices: map[string]*Device{}, retired: map[string]retiredMiner{}, config: Config{ExceptionFirst: true, Username: "admin", Concurrency: 24, TimeoutSeconds: 4}, nextPoll: time.Now().Add(interval), probe: miner.Probe, discover: minerPortReachable}
 	a.storageError = db.Warning()
 	a.loadPush()
 	a.loadNTFY()
@@ -152,13 +155,25 @@ func newAppContext(ctx context.Context, dir string, demo bool) (*App, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if ips, e := network.ExpandRanges(d.IP); e == nil && len(ips) == 1 && ips[0] == d.IP {
+			if validSavedDevice(d) {
 				d.Sparkline = nil
 				a.devices[d.IP] = d
 			}
 		}
+		for _, entry := range m.Retired {
+			if validSavedDevice(entry.Device) && !entry.At.IsZero() && a.devices[entry.Device.IP] == nil {
+				entry.Device.Sparkline = nil
+				a.retired[entry.Device.IP] = entry
+			}
+		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := a.sweepRetiredMiners(time.Now()); err != nil {
+		a.storageError = "下机记录清理失败：" + err.Error()
 	}
 	for _, d := range a.devices {
 		if err := ctx.Err(); err != nil {
@@ -181,7 +196,18 @@ func newAppContext(ctx context.Context, dir string, demo bool) (*App, error) {
 	ready = true
 	return a, nil
 }
+func validSavedDevice(d *Device) bool {
+	if d == nil {
+		return false
+	}
+	ips, err := network.ExpandRanges(d.IP)
+	return err == nil && len(ips) == 1 && ips[0] == d.IP
+}
+
 func validateConfig(c Config) error {
+	if c.RetiredMinerDays < 0 || c.RetiredMinerDays > 365 {
+		return errors.New("请输入 1–365 天的下机记录保留期限")
+	}
 	if !validPoolFee(c.PoolFeePercent) {
 		return errors.New("矿池手续费应为 0–100%")
 	}
@@ -214,6 +240,10 @@ func (a *App) saveLocked() error {
 		m.Devices = append(m.Devices, &v)
 	}
 	sort.Slice(m.Devices, func(i, j int) bool { return m.Devices[i].IP < m.Devices[j].IP })
+	for _, entry := range a.retired {
+		m.Retired = append(m.Retired, entry)
+	}
+	sort.Slice(m.Retired, func(i, j int) bool { return m.Retired[i].Device.IP < m.Retired[j].Device.IP })
 	p, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -246,6 +276,11 @@ func (a *App) schedule(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-maintenance.C:
+			if err := a.sweepRetiredMiners(now); err != nil {
+				a.mu.Lock()
+				a.storageError = "下机记录清理失败：" + err.Error()
+				a.mu.Unlock()
+			}
 			if err := a.db.Maintain(now); err != nil {
 				a.mu.Lock()
 				a.storageError = "历史清理失败：" + err.Error()
@@ -309,6 +344,8 @@ func (a *App) startJob(kind string) error {
 }
 func (a *App) runJob(ctx context.Context, ips []string, c Config, creds miner.Credentials, kind string) {
 	queue := make(chan scanTarget, len(ips))
+	missing := make(map[string]bool)
+	restored := make(map[string]*Device)
 	if kind == "scan" {
 		go a.enqueueScanTargets(ctx, ips, c.Concurrency, queue)
 	} else {
@@ -342,6 +379,7 @@ func (a *App) runJob(ctx context.Context, ips []string, c Config, creds miner.Cr
 			for target := range queue {
 				ip := target.ip
 				r, err := readReliably(ctx, ip, creds, c.TimeoutSeconds, a.probe, retrySlots, 700*time.Millisecond, target.known)
+				absent := err != nil && target.active && ctx.Err() == nil && !a.discover(ctx, ip)
 				// Do not turn application shutdown into false offline history.
 				if ctx.Err() != nil {
 					return
@@ -357,11 +395,20 @@ func (a *App) runJob(ctx context.Context, ips []string, c Config, creds miner.Cr
 				a.job.Done++
 				d, known := a.devices[ip]
 				if !known && err == nil {
-					d = &Device{IP: ip}
-					a.devices[ip] = d
+					if entry, archived := a.retired[ip]; kind == "scan" && archived {
+						copy := *entry.Device
+						d = &copy
+						restored[ip] = d
+					} else {
+						d = &Device{IP: ip}
+						a.devices[ip] = d
+					}
 					known = true
 				}
 				if known {
+					if absent {
+						missing[ip] = true
+					}
 					if err == nil {
 						if _, manual := store.ResolvePower(s.PowerW, s.PowerSource, d.ManualPowerW); manual {
 							s.ManualPowerW = d.ManualPowerW
@@ -397,10 +444,17 @@ func (a *App) runJob(ctx context.Context, ips []string, c Config, creds miner.Cr
 	if ctx.Err() != nil {
 		a.job.Error = "任务已停止"
 	}
-	if err := a.saveLocked(); err != nil {
+	var err error
+	now := time.Now()
+	if kind == "scan" && ctx.Err() == nil && a.job.Done == len(ips) {
+		err = a.finishScanInventoryLocked(missing, restored, now)
+	} else {
+		err = a.saveLocked()
+	}
+	if err != nil {
 		a.storageError = "设置保存失败：" + err.Error()
 	}
-	if !a.nextPoll.After(time.Now()) {
+	if ctx.Err() == nil && !a.nextPoll.After(now) {
 		a.job.Error = "本次任务超过所选采集间隔；请缩小网段或提高并发，空档不补数据。"
 		a.nextPoll = time.Now().Add(time.Second)
 	}

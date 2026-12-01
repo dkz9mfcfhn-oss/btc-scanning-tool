@@ -85,6 +85,7 @@ func applyNativeLanguage(lang uiLanguage) {
 	}
 	refreshDetailLabels()
 	refreshPhoneLabels()
+	refreshRetiredMinerLabels()
 	refreshTextDialogLabels()
 	if desktop.diagnosticWindow != 0 {
 		txt(desktop.diagnosticWindow, tr("采集诊断已保存"))

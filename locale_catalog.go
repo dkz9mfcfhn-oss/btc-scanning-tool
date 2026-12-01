@@ -2,6 +2,18 @@ package main
 
 // Chinese labels are the default. Keys also serve as readable source text.
 var translations = map[string][2]string{
+	"已下机矿机":                  {"Retired miners", "Снятые майнеры"},
+	"查看已下机矿机":                {"View retired miners", "Снятые майнеры"},
+	"已下机 %d 台 · 每条记录保留 %d 天": {"Retired: %d · Keep each record for %d days", "Снято: %d · Хранение записей: %d дн."},
+	"保留天数…":                  {"Retention…", "Срок хранения…"},
+	"下机记录保留天数":               {"Retired miner retention", "Срок хранения снятых майнеров"},
+	"输入 1–365 天。每条记录从移入「已下机」时开始计时，到期后自动清除。": {"Enter 1–365 days. Each entry expires automatically that many days after it was moved to Retired miners.", "Введите от 1 до 365 дней. Запись удаляется автоматически по истечении срока с даты снятия."},
+	"请输入 1–365 天的下机记录保留期限":                  {"Enter a retention period of 1–365 days", "Укажите срок хранения от 1 до 365 дней"},
+	"IP 地址": {"IP address", "IP-адрес"},
+	"矿机型号":  {"Model", "Модель"},
+	"最后在线":  {"Last seen", "Последний онлайн"},
+	"移入时间":  {"Retired at", "Дата снятия"},
+
 	"手机提醒 · Bark / ntfy.sh": {"Phone alerts · Bark / ntfy.sh", "Уведомления · Bark / ntfy.sh"},
 	"关闭 Bark":               {"Disable Bark", "Отключить Bark"},
 	"安卓 ntfy.sh 设置":         {"Android ntfy.sh settings", "Настройки ntfy.sh для Android"},

@@ -34,25 +34,27 @@ func minerPortReachable(ctx context.Context, ip string) bool {
 }
 
 type scanTarget struct {
-	ip    string
-	known bool
+	ip     string
+	known  bool
+	active bool
 }
 
 func (a *App) enqueueScanTargets(ctx context.Context, ips []string, concurrency int, queue chan<- scanTarget) {
 	defer close(queue)
-	var candidates []string
+	var candidates []scanTarget
 	a.mu.Lock()
 	for _, ip := range ips {
 		if _, known := a.devices[ip]; known {
-			queue <- scanTarget{ip: ip, known: true}
+			queue <- scanTarget{ip: ip, known: true, active: true}
 		} else {
-			candidates = append(candidates, ip)
+			_, archived := a.retired[ip]
+			candidates = append(candidates, scanTarget{ip: ip, known: archived})
 		}
 	}
 	a.mu.Unlock()
 
 	var workers sync.WaitGroup
-	pending := make(chan string, len(candidates))
+	pending := make(chan scanTarget, len(candidates))
 	for _, ip := range candidates {
 		pending <- ip
 	}
@@ -61,12 +63,12 @@ func (a *App) enqueueScanTargets(ctx context.Context, ips []string, concurrency 
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			for ip := range pending {
+			for target := range pending {
 				if ctx.Err() != nil {
 					return
 				}
-				if a.discover(ctx, ip) {
-					queue <- scanTarget{ip: ip}
+				if a.discover(ctx, target.ip) {
+					queue <- target
 				} else if ctx.Err() == nil {
 					a.mu.Lock()
 					a.job.Done++

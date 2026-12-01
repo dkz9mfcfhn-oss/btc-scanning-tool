@@ -496,7 +496,7 @@ func applyNativeTheme() {
 		visual = "Explorer"
 		dark = 0
 	}
-	for _, h := range []uintptr{desktop.list, desktop.detailTable} {
+	for _, h := range []uintptr{desktop.list, desktop.detailTable, retiredWindow.list} {
 		if h != 0 {
 			send.Call(h, 0x1001, 0, panel)
 			send.Call(h, 0x1026, 0, panel)
@@ -504,7 +504,7 @@ func applyNativeTheme() {
 			call(syscall.NewLazyDLL("uxtheme.dll"), "SetWindowTheme", h, uintptr(unsafe.Pointer(wide(visual))), 0)
 		}
 	}
-	for _, h := range []uintptr{desktop.h, desktop.detailWindow, desktop.diagnosticWindow, phone.window, textDialog.h} {
+	for _, h := range []uintptr{desktop.h, desktop.detailWindow, desktop.diagnosticWindow, phone.window, textDialog.h, retiredWindow.h} {
 		if h != 0 {
 			call(syscall.NewLazyDLL("dwmapi.dll"), "DwmSetWindowAttribute", h, 20, uintptr(unsafe.Pointer(&dark)), 4)
 			call(user, "RedrawWindow", h, 0, 0, 0x85)

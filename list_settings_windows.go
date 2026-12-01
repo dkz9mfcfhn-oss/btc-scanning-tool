@@ -37,6 +37,7 @@ func openListSettings() {
 	listMenuItem(menu, 0, 1, tr("恢复精简列"))
 	listMenuItem(menu, 0, 2, tr("显示全部列"))
 	listMenuItem(menu, 0, 3, tr("查看已隐藏矿机"))
+	listMenuItem(menu, 0, 6, tr("查看已下机矿机"))
 	var priorityFlags uintptr
 	if config.ExceptionFirst {
 		priorityFlags = 8
@@ -74,6 +75,9 @@ func openListSettings() {
 	case selected == 3:
 		txt(desktop.search, "")
 		send.Call(desktop.filter, 0x14e, hiddenMinersFilter, 0)
+		return
+	case selected == 6:
+		openRetiredMiners()
 		return
 	case selected == 5:
 		if err := a.setExceptionFirst(!config.ExceptionFirst); err != nil {
